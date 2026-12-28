@@ -1,762 +1,218 @@
-<html>
-<head>
-<!-- Global site tag (gtag.js) - Google Analytics -->
-<script async src="https://www.googletagmanager.com/gtag/js?id=UA-162478311-1"></script>
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f5f6f8">
+<title>Crosstalk Breaker</title>
+<style>
+  :root{
+    --bg:#f5f6f8; --fg:#14161a; --muted:#7a808c; --card:#ffffff; --line:#e6e8ec; --track:#e9ebef;
+    --accent:#ff3b30; --calm:#14161a; --shadow:0 1px 2px rgba(16,24,40,.04),0 8px 24px rgba(16,24,40,.06);
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#0d0e12; --fg:#f2f3f5; --muted:#8b91a0; --card:#17191f; --line:#262931; --track:#23262e; --calm:#f2f3f5; --shadow:none; }
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP","Segoe UI",sans-serif;
+       -webkit-font-smoothing:antialiased;transition:background-color .25s ease,color .25s ease}
+  body.alert{--bg:#ff3b30; --fg:#ffffff; --muted:rgba(255,255,255,.82); --line:rgba(255,255,255,.35); --track:rgba(255,255,255,.28); --calm:#ffffff; --accent:#ffffff}
+  main{max-width:440px;margin:0 auto;padding:18px 20px 28px;display:flex;flex-direction:column;gap:16px;min-height:100%}
+  header{display:flex;align-items:center;justify-content:space-between}
+  .brand{font-size:15px;font-weight:700;letter-spacing:.01em}
+  .chip{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-variant-numeric:tabular-nums}
+  .gauge{position:relative;width:228px;height:228px;margin:6px auto 0}
+  .gauge svg{width:100%;height:100%;transform:rotate(-90deg)}
+  .gauge circle{fill:none;stroke-width:10;stroke-linecap:round}
+  .gauge .track{stroke:var(--track)}
+  .gauge .value{stroke:var(--calm);stroke-dasharray:628.3;stroke-dashoffset:628.3;transition:stroke-dashoffset .45s ease,stroke .25s ease}
+  .gauge.over .value{stroke:var(--accent)}
+  .gauge .center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  #count{font-size:92px;font-weight:700;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+  .unit{margin-top:6px;font-size:13px;color:var(--muted)}
+  #status{text-align:center;font-size:13px;color:var(--muted);min-height:1.4em}
+  .card{background:var(--card);border-radius:18px;padding:14px 14px 10px;box-shadow:var(--shadow)}
+  body.alert .card{background:rgba(255,255,255,.96)}
+  .card h2{margin:0 0 8px;font-size:12px;font-weight:600;color:#7a808c;display:flex;justify-content:space-between;align-items:center}
+  .legend{display:flex;gap:12px;font-weight:500}
+  .legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:1px}
+  canvas{display:block;width:100%;height:96px}
+  button.primary{appearance:none;border:0;border-radius:999px;font:inherit;font-size:16px;font-weight:700;padding:15px 0;width:100%;
+       background:var(--fg);color:var(--bg);cursor:pointer;transition:transform .08s ease}
+  button.primary:active{transform:scale(.98)}
+  button.ghost{background:transparent;color:var(--fg);box-shadow:inset 0 0 0 1.5px var(--fg)}
+  [hidden]{display:none !important}
+  details{border-top:1px solid var(--line);padding-top:10px}
+  summary{list-style:none;cursor:pointer;font-size:13px;color:var(--muted);display:flex;justify-content:space-between;align-items:center}
+  summary::-webkit-details-marker{display:none}
+  summary::after{content:"＋";font-size:14px}
+  details[open] summary::after{content:"－"}
+  .row{display:flex;justify-content:space-between;align-items:center;font-size:14px;margin-top:14px;gap:12px}
+  .row output{font-variant-numeric:tabular-nums;color:var(--muted)}
+  input[type=range]{width:100%;accent-color:var(--fg);margin-top:8px}
+  .switch{position:relative;width:46px;height:28px;flex:none}
+  .switch input{opacity:0;width:100%;height:100%;margin:0;position:absolute;cursor:pointer;z-index:1}
+  .switch span{position:absolute;inset:0;border-radius:999px;background:var(--track);transition:background .2s}
+  .switch span::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .2s}
+  .switch input:checked + span{background:var(--fg)}
+  .switch input:checked + span::after{transform:translateX(18px)}
+  input[type=text]{width:100%;margin-top:8px;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--fg);font:inherit;font-size:14px}
+  footer{margin-top:auto;text-align:center;font-size:11px;color:var(--muted);line-height:1.7}
+  #log{font-variant-numeric:tabular-nums;white-space:pre-wrap}
+</style></head>
+<body>
+<main>
+  <header><div class="brand">Crosstalk Breaker</div><div class="chip" id="ver"></div></header>
+
+  <div class="gauge" id="gauge">
+    <svg viewBox="0 0 220 220"><circle class="track" cx="110" cy="110" r="100"/><circle class="value" id="ring" cx="110" cy="110" r="100"/></svg>
+    <div class="center"><div id="count">–</div><div class="unit">同時に話している人数</div></div>
+  </div>
+  <div id="status">マイクの音声をこの端末の中だけで判定します</div>
+
+  <section class="card">
+    <h2><span>クロストークの確率</span><span class="legend"><span><i id="lg1"></i>クロストーク</span><span><i id="lg2"></i>発話</span></span></h2>
+    <canvas id="chart"></canvas>
+  </section>
+
+  <div>
+    <button id="start" class="primary">開始</button>
+    <button id="stop" class="primary ghost" hidden>停止</button>
+  </div>
+
+  <details>
+    <summary>設定</summary>
+    <div class="row"><label for="th">警告のしきい値</label><output id="thv"></output></div>
+    <input id="th" type="range" min="0.05" max="0.95" step="0.01" value="0.50">
+    <div class="row"><label for="beep">警告のときに音を鳴らす</label><label class="switch"><input id="beep" type="checkbox"><span></span></label></div>
+    <div class="row"><label for="hook">警告のときに通知する URL</label></div>
+    <input id="hook" type="text" placeholder="空欄なら通知しません" inputmode="url">
+  </details>
+
+  <footer><div>音声は端末の外に送信されません</div><div id="log"></div></footer>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
 <script>
-  window.dataLayer = window.dataLayer || [];
-  function gtag(){dataLayer.push(arguments);}
-  gtag('js', new Date());
+const VERSION = '2.0.0';
+const SR = 16000, WIN_SEC = 5, HOP_SEC = 0.5, TAIL_SEC = 0.5, HOLD_MS = 1000, RING = 628.3;
+const $ = id => document.getElementById(id);
+$('ver').textContent = 'ver.' + VERSION;
+const th = $('th');
 
-  gtag('config', 'UA-162478311-1');
-</script>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-  <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.4.1/css/bootstrap.min.css" integrity="sha384-Vkoo8x4CGsO3+Hhxv8T/Q5PaXtkKtu6ug5TOeNV6gBiFeWPGFN9MuhOf23Q9Ifjh" crossorigin="anonymous">
-  <title>Crosstalk Breaker</title>
-
-
-  <!-- PWA for iOS -->
-  <!-- アドレスバー等のブラウザのUIを非表示 -->
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <!-- default（Safariと同じ） / black（黒） / black-translucent（ステータスバーをコンテンツに含める） -->
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <!-- ホーム画面に表示されるアプリ名 -->
-  <meta name="apple-mobile-web-app-title" content="CTalk">
-  <!-- ホーム画面に表示されるアプリアイコン -->
-  <link rel="apple-touch-icon" href="https://qurihara.github.io/crosstalk-breaker/icon/ios/appicon-76@2x.png">
-
-
-  <!-- PWA for android -->
-  <!-- ウェブアプリマニフェストの読み込み -->
-  <link rel="manifest" href="https://qurihara.github.io/crosstalk-breaker/manifest.json">
-  <!-- ServiceWorkerの登録 -->
-  <script>
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('https://qurihara.github.io/crosstalk-breaker/sw.js')
-      .then((reg) => {
-        console.log('Service worker registered.', reg);
-      });
+let session = null;
+async function loadModel() {
+  if (session) return session;
+  ort.env.wasm.numThreads = 1;
+  session = await ort.InferenceSession.create('model.onnx', { executionProviders: ['wasm'] });
+  return session;
+}
+// 波形（Float32Array、16kHz）から、末尾 TAIL_SEC 秒の「発話の確率」と「クロストークの確率」の平均を返す。
+async function judge(wave) {
+  const out = await session.run({ input_values: new ort.Tensor('float32', wave, [1, 1, wave.length]) });
+  const lg = out.logits.data, nf = out.logits.dims[1], k = Math.max(1, Math.round(nf * TAIL_SEC / (wave.length / SR)));
+  let sp = 0, ov = 0;
+  for (let f = nf - k; f < nf; f++) {
+    let m = -Infinity; for (let c = 0; c < 7; c++) m = Math.max(m, lg[f * 7 + c]);
+    let s = 0; const e = []; for (let c = 0; c < 7; c++) { e[c] = Math.exp(lg[f * 7 + c] - m); s += e[c]; }
+    sp += 1 - e[0] / s; ov += (e[4] + e[5] + e[6]) / s;
   }
-  </script>
-  </head>
-  <body id="all">
-    <article id="article">
-      <h1 id="title" class="text-center h2">Crosstalk Breaker<br></h1>
-      <br>
-      <div class="container">
-        <div class="row">
-            <div class="col-3">
-            </div>
-            <div class="col-6">
-              <div class="d-flex justify-content-center">
-                <div class="btn-toolbar">
-                  <div class="btn-group">
-                    <button id="start-button1" class="btn btn-primary mb-2">Start</button>
-                    <button id="clear-button" class="btn btn-primary mb-2">Stop</button>
-                    <a class="btn btn-primary mb-2" data-toggle="collapse" href="#collapseExample" aria-expanded="false" aria-controls="collapseExample">
-                      Option
-                    </a>
-                  </div>
-                </div>
-              </div>
-              <div class="d-flex justify-content-center">
-                <canvas id="canvas" width="300" height="50"></canvas>
-              </div>
-              <div class="container-b">
-                <div class="output">
-                  <div class="container">
-                   <div class="d-flex justify-content-center">
-                    <div class="row">
-                        <div class="col-3">
-                        </div>
-                        <div class="col-6">
-                   <div class="d-flex justify-content-center">
-                     <span class="display-4">
-                          <div id="console">0</div>
-                     </span>
-                   </div>
-                   <div class="d-flex justify-content-center">
-                          <span class="display-5">Person(s)</span>
-                   </div>
-                          </div>
-                        <div class="col-3">
-                      </div>
-                    </div>
-                   </div>
-                  </div>
-                  <div class="d-flex justify-content-center">
-                    <div id="warning"></div>
-                  </div>
-                </div>
-              </div>
-       <!--       <canvas id="myChart"></canvas>            -->
-            </div>
-            <div class="col-3">
-            </div>
-        </div>
-      </div>
-      <div class="container">
-        <div class="row">
-            <div class="col-1">
-            </div>
-            <div class="col-10">
-              <canvas id="myChart"></canvas>
-            </div>
-            <div class="col-1">
-            </div>
-        </div>
-      </div>
-      <div class="collapse" id="collapseExample">
-        <div class="card card-body">
-              <div class="d-flex justify-content-center">
-                <h3 class="text-center h3">Limit: </h3><h3 id="val" class="text-center h3">1.8</h3>
-<!--              <div class="d-flex justify-content-center">
-              <span id="val" class="display-5">1.8</span>
-              </div>-->
-              </div>
-              <div class="container">
-                <div class="row">
-                    <div class="col-4">
-                    </div>
-                    <div class="col-4">
-                      <div class="d-flex justify-content-center">
-                        <input type="range" class="form-control-range" name="num" min="1" max="2" step="0.1" value="1.8" onchange="changeValue(this.value)">
-                      </div><br>
-                    </div>
-                    <div class="col-4">
-                    </div>
-                </div>
-              </div>
-              <div class="d-flex justify-content-center">
-                <form class="form-inline">
-        <!--          <label class="my-1 mr-2" for="soundurl">Sound</label> -->
-                  <div class="btn-group btn-group-toggle" data-toggle="buttons">
-                    <label class="btn btn-primary active mb-2">
-                      <input type="radio" name="sound" id="mute" autocomplete="off" checked>Mute
-                    </label>
-                    <label class="btn btn-primary mb-2">
-                      <input type="radio" name="sound" id="soundenabled" autocomplete="off">Beep
-                    </label>
-                  </div>
-                </form>
-              </div>
-              <div class="d-flex justify-content-center">
-                <form class="form-inline">
-                  <label class="my-1 mr-2" for="webhookurl">Webhook</label>
-                  <input type="text" class="form-control mb-2 mr-sm-2" id="webhookurl" placeholder="Webhook URL on alert">
-                  <button type="button" class="btn btn-primary mb-2" id="webhookbutton">Apply</button>
-                </form>
-              </div>
-              <div class="d-flex justify-content-center">
-                <div class="btn-toolbar">
-                  <div class="btn-group">
-                    <button id="start-buttonTest" class="btn btn-primary mb-2">Test</button>
-                  </div>
-                </div>
-              </div>
-        </div>
-      </div>
-    </article>
-    <!-- jQuery first, then Popper.js, then Bootstrap JS -->
-    <script src="https://code.jquery.com/jquery-3.4.1.slim.min.js" integrity="sha384-J6qa4849blE2+poT4WnyKhv5vZF5SrPo0iEjwBvKU7imGFAV0wwj1yYfoRSJoZ+n" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/popper.js@1.16.0/dist/umd/popper.min.js" integrity="sha384-Q6E9RHvbIyZFJoft+2mJbHaEWldlvI9IOYy5n3zV9zzTtmI3UksdQRVvoxMfooAo" crossorigin="anonymous"></script>
-    <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.4.1/js/bootstrap.min.js" integrity="sha384-wfSDF2E50Y2D1uUdj0O3uMBJnjuUD4Ih7YwaYd1iqfktj0Uod8GCExl3Og8ifwB6" crossorigin="anonymous"></script>    <script src="https://obniz.io/js/jquery-3.2.1.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery-cookie/1.4.1/jquery.cookie.min.js"></script>
-
-    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest"></script>
-
-    <script src="https://cdn.jsdelivr.net/npm/moment@2.24.0/min/moment.min.js"></script>
-	<script src="https://cdn.jsdelivr.net/npm/chart.js@2.8.0"></script>
-	<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-streaming@1.8.0"></script>
-
-<!--    <script src="https://cdnjs.cloudflare.com/ajax/libs/eruda/1.4.3/eruda.min.js"></script> -->
-<script>
-
-function changeValue(value) {
-  document.getElementById("val").innerHTML = value;
-  fireCount = value;
+  return { speech: sp / k, overlap: ov / k };
 }
+function countOf(r) { return r.overlap >= +th.value ? 2 : (r.speech >= 0.5 ? 1 : 0); }
 
-//eruda.init();
-
-// sound effect from https://maoudamashii.jokersounds.com/list/se2.html
-//var sound;
-var sound = new Audio("https://qurihara.github.io/crosstalk-breaker/sound/se_maoudamashii_onepoint13.mp3");
-// var sound = new Audio("https://rawgit.com/Fulox/FullScreenMario-JSON/master/Sounds/Sounds/mp3/Power%20Down.mp3");
-//var sound; //= new Audio("https://rawgit.com/Fulox/FullScreenMario-JSON/master/Sounds/Sounds/mp3/Coin.mp3");
-var modelname = 'https://qurihara.github.io/crosstalk-breaker/191126_1024fx20_wnoise/';
-var classNames = [];
-var modelLoaded = false;
-/*
-load the class names
-*/
-async function loadDict() {
-    loc = modelname + 'class_names.txt'
-    await $.ajax({
-        url: loc,
-        dataType: 'text',
-    }).done(success);
+// 画面の表示
+const hist = []; let alertUntil = 0, audioCtx = null, lastT = 0;
+function colors() {
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches && !document.body.classList.contains('alert');
+  return { ink: dark ? '#f2f3f5' : '#14161a', soft: dark ? '#4b5160' : '#c3c9d4', fill: dark ? 'rgba(242,243,245,.22)' : 'rgba(20,22,26,.14)' };
 }
-/*
-load the class names
-*/
-function success(data) {
-    const lst = data.split(/\n/)
-    for (var i = 0; i < lst.length - 1; i++) {
-        let symbol = lst[i]
-        classNames[i] = symbol
-    }
+function show(r, tMs) {
+  const n = countOf(r); lastT = tMs;
+  $('count').textContent = n === 2 ? '2+' : n;
+  $('ring').style.strokeDashoffset = RING * (1 - Math.max(0, Math.min(1, r.overlap)));
+  $('gauge').classList.toggle('over', n === 2);
+  hist.push({ t: tMs, ...r, n }); while (hist.length && hist[0].t < tMs - 20000) hist.shift();
+  draw(tMs);
+  if (n === 2 && tMs >= alertUntil) { alertUntil = tMs + HOLD_MS; fire(); }
 }
+function fire() {
+  document.body.classList.add('alert'); draw(lastT); setTimeout(() => { document.body.classList.remove('alert'); draw(lastT); }, HOLD_MS);
+  if (navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate(80);
+  if ($('beep').checked && audioCtx) {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.value = 880; g.gain.value = 0.2;
+    o.connect(g).connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + 0.2);
+  }
+  const u = $('hook').value.trim(); if (u) fetch(u, { mode: 'no-cors' }).catch(() => {});
+}
+function draw(now) {
+  const c = $('chart'), dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight, col = colors();
+  $('lg1').style.background = col.ink; $('lg2').style.background = col.soft;
+  if (!W) return;
+  if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const t = now || lastT, x = v => W - (t - v) / 20000 * W, y = v => H - 3 - v * (H - 8);
+  g.strokeStyle = '#ff3b30'; g.lineWidth = 1; g.setLineDash([3, 4]); g.beginPath(); g.moveTo(0, y(+th.value)); g.lineTo(W, y(+th.value)); g.stroke(); g.setLineDash([]);
+  if (hist.length < 2) return;
+  const line = key => { g.beginPath(); hist.forEach((h, i) => i ? g.lineTo(x(h.t), y(h[key])) : g.moveTo(x(h.t), y(h[key]))); };
+  g.lineJoin = 'round'; g.lineCap = 'round';
+  g.strokeStyle = col.soft; g.lineWidth = 1.5; line('speech'); g.stroke();
+  line('overlap'); g.lineTo(x(hist[hist.length - 1].t), H); g.lineTo(x(hist[0].t), H); g.closePath();
+  const grad = g.createLinearGradient(0, 0, 0, H); grad.addColorStop(0, col.fill); grad.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = grad; g.fill();
+  g.strokeStyle = col.ink; g.lineWidth = 2.5; line('overlap'); g.stroke();
+}
+const showTh = () => { $('thv').textContent = (+th.value).toFixed(2); draw(lastT); }; th.oninput = showTh; showTh();
+addEventListener('resize', () => draw(lastT));
 
-//-----------------------
-// start button event
-//-----------------------
-
-var recmode = false;
-$("#clear-button").click(function clear() {
-   location.reload();
-});
-
-
-$("#start-button1").click(function(){ // (jvs20hard)
-	modelname = 'https://qurihara.github.io/crosstalk-breaker/191212_hard/model-class/';
-	loadModel(tf.loadLayersModel);
-  	loadDict();
-    classify = true;
-    bufferSize = 1024;
-    fftSize = bufferSize/4;
-    predictCount = 20;
-    divOffset = 130;
-    trans = true;
-
-  	var ctx = document.getElementById('myChart').getContext('2d');
-	window.myChart = new Chart(ctx, config);
-});
-
-
-$("#start-buttonTest").click(function(){
-  prevFire = fireCount;
-  onfire();
-  prevFire = 0;
-});
-
-
-
-//-----------------------
-// load model
-//-----------------------
-
-let model;
-async function loadModel(loadf) {
-    let modelfile = modelname + 'model.json';
-	console.log("model loading.. : " + modelfile);
-	$("#warning").html(`model loading...`);
-	// model=await tf.loadModel(modelfile);
-// 	model=await tf.loadLayersModel(modelfile);
-// 	model=await tf.loadGraphModel(modelfile);
-	model=await loadf(modelfile);
-	console.log("model loaded.");
-	$("#warning").html(modelname + ' loaded.');
-//    	startWebcam();
-    modelLoaded = true;
-
-    init_tfjs();
+// マイクからの入力
+let stream = null, node = null, timer = null;
+const ring = new Float32Array(SR * WIN_SEC); let filled = 0, busy = false;
+function push(block) {
+  if (block.length >= ring.length) { ring.set(block.subarray(block.length - ring.length)); }
+  else { ring.copyWithin(0, block.length); ring.set(block, ring.length - block.length); }
+  filled = Math.min(ring.length, filled + block.length);
+}
+const WORKLET = `class Tap extends AudioWorkletProcessor{process(i){const c=i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('tap',Tap)`;
+function running(on) { $('start').hidden = on; $('stop').hidden = !on; }
+$('start').onclick = async () => {
+  try {
+    $('status').textContent = 'モデルを読み込んでいます';
+    await loadModel();
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: SR });
+    await audioCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' })));
+    node = new AudioWorkletNode(audioCtx, 'tap'); node.port.onmessage = e => push(e.data);
+    audioCtx.createMediaStreamSource(stream).connect(node);
+    $('status').textContent = '聞いています'; running(true);
+    timer = setInterval(async () => {
+      if (busy || filled < SR) return; busy = true;
+      const t0 = performance.now();
+      try { const r = await judge(ring.slice(0)); show(r, performance.now()); $('log').textContent = '判定 ' + (performance.now() - t0).toFixed(0) + ' ms'; }
+      finally { busy = false; }
+    }, HOP_SEC * 1000);
+  } catch (e) { $('status').textContent = 'エラー: ' + e; }
+};
+$('stop').onclick = () => {
+  clearInterval(timer); if (stream) stream.getTracks().forEach(t => t.stop()); if (audioCtx) audioCtx.close();
+  audioCtx = null; filled = 0; ring.fill(0); running(false); $('status').textContent = '停止しました';
+  $('count').textContent = '–'; $('ring').style.strokeDashoffset = RING; $('gauge').classList.remove('over');
 };
 
-//-----------------------
-// start webcam
-//-----------------------
-
-var audio = {};
-var mediaStream;
-function startWebcam() {
-    audioContext = new (window.AudioContext || window.webkitAudioContext)();//new AudioContext();
-//     acontext = new (window.AudioContext || window.webkitAudioContext)();//new AudioContext();
-    recordingFlg = true;
-	console.log("mic start.");
-// 	$("#warning").html(`mic start.`);
-	$("#warning").empty();
-
-// 	// Older browsers might not implement mediaDevices at all, so we set an empty object first
-// 	if (navigator.mediaDevices === undefined) {
-// 		navigator.mediaDevices = {};
-// 	}
-
-// 	// Some browsers partially implement mediaDevices. We can't just assign an object
-// 	// with getUserMedia as it would overwrite existing properties.
-// 	// Here, we will just add the getUserMedia property if it's missing.
-// 	if (navigator.mediaDevices.getUserMedia === undefined) {
-// 		navigator.mediaDevices.getUserMedia = function(constraints) {
-
-// 			// First get ahold of the legacy getUserMedia, if present
-// 			var getUserMedia = navigator.webkitGetUserMedia || navigator.mozGetUserMedia;
-
-// 			// Some browsers just don't implement it - return a rejected promise with an error
-// 			// to keep a consistent interface
-// 			if (!getUserMedia) {
-// 				return Promise.reject(new Error('getUserMedia is not implemented in this browser'));
-// 			}
-
-// 			// Otherwise, wrap the call to the old navigator.getUserMedia with a Promise
-// 			return new Promise(function(resolve, reject) {
-// 				getUserMedia.call(navigator, constraints, resolve, reject);
-// 			});
-// 		}
-// 	}
-
-    navigator.mediaDevices = navigator.mediaDevices || ((navigator.mozGetUserMedia || navigator.webkitGetUserMedia) ? {
-     getUserMedia: function(c) {
-       return new Promise(function(y, n) {
-         (navigator.mozGetUserMedia ||
-          navigator.webkitGetUserMedia).call(navigator, c, y, n);
-         });
-       }
-      } : null);
-
-    if (!navigator.mediaDevices) {
-      alert("getUserMedia() not supported.");
-      console.log("getUserMedia() not supported.");
-      return;
+// 検証用: ?test=音声ファイルのURL を付けると、そのファイルをマイクの代わりに入力し、判定の内訳を表示する。
+(async () => {
+  const q = new URLSearchParams(location.search).get('test'); if (!q) return;
+  if (new URLSearchParams(location.search).get('th')) { th.value = new URLSearchParams(location.search).get('th'); showTh(); }
+  await loadModel(); const lines = [];
+  for (const url of q.split(',')) {
+    const buf = await (await fetch(url)).arrayBuffer();
+    const dec = await new OfflineAudioContext(1, 1, SR).decodeAudioData(buf);
+    const off = new OfflineAudioContext(1, Math.ceil(dec.duration * SR), SR); const s = off.createBufferSource(); s.buffer = dec; s.connect(off.destination); s.start();
+    const a = (await off.startRendering()).getChannelData(0); const cnt = [0, 0, 0]; let ms = 0, n = 0; hist.length = 0; alertUntil = 0;
+    for (let end = SR * WIN_SEC; end <= a.length; end += SR * HOP_SEC) {
+      const t0 = performance.now(); const r = await judge(a.slice(end - SR * WIN_SEC, end)); ms += performance.now() - t0; n++;
+      cnt[countOf(r)]++; show(r, end / SR * 1000);
     }
-
-	navigator.mediaDevices.getUserMedia({ audio: true, video: false })
-	.then(function(stream) {
-        // 録音関連
-        localMediaStream = stream;
-        var scriptProcessor = audioContext.createScriptProcessor(bufferSize, 1, 1);
-        localScriptProcessor = scriptProcessor;
-        var mediastreamsource = audioContext.createMediaStreamSource(stream);
-        mediastreamsource.connect(scriptProcessor);
-        scriptProcessor.onaudioprocess = onAudioProcess;
-        scriptProcessor.connect(audioContext.destination);
-
-        // 音声解析関連
-        audioAnalyser = audioContext.createAnalyser();
-        audioAnalyser.fftSize = 2048;
-        frequencyData = new Uint8Array(audioAnalyser.frequencyBinCount);
-        timeDomainData = new Uint8Array(audioAnalyser.frequencyBinCount);
-        mediastreamsource.connect(audioAnalyser);
-
-    })
-	.catch(function(err) {
-		console.log(err.name + ": " + err.message);
-	});
-
-}
-
-function init_tfjs(){
-    if (trans == false){
-      buf = tf.buffer([predictCount,fftSize]);
-//       buf2 = tf.buffer([predictCount,fftSize]);
-    }else{
-      buf = tf.buffer([fftSize,predictCount]);
-//       buf2 = tf.buffer([fftSize,predictCount]);
-    }
-
-    //hot start
-    const mat = buf.toTensor().expandDims().expandDims(-1);
-    predict(mat);
-    mat.dispose();
-	startWebcam();
-}
-
-//-----------------------
-// TensorFlow.js method
-// predict tensor
-//-----------------------
-
-async function predict(tensor){
-	let prediction = await model.predict(tensor).data();
-    $("#console").empty();
-    if (classify == true){
-      //classification
-      let results = Array.from(prediction)
-                  .map(function(p,i){
-      return {
-          probability: p,
-          className: classNames[i],
-          expectation: p*i,
-          num: i
-      };
-      }).sort(function(a,b){
-          return b.probability-a.probability;
-      }).slice(0,classNames.length);//5);
-
-      sr = 0;
-      results.forEach(function(p){
-//           $("#console").append(`<li>${p.className} : ${p.probability.toFixed(6)}</li>`);
-          sr = sr + p.expectation;
-      });
-      enqueue(sr);
-//      enqueue(results[0].num);
-      $("#console").append(`${Math.round(sr*100)/100}`);
-//       $("#console").append(`<li><span class="display-4">${results[0].className}</span></li>`);
-//       $("#console").append(`<li><span class="display-4">${Math.round(average()*100)/100}</span></li>`);
-      if (average() >= fireCount){
-        onfire();
-      }
-//       if(results[0].className.includes("💀")) {
-//         prevFire++;
-//         onfire();
-//       }else{
-//         prevFire = 0;
-// //         $("#warning").empty();
-//       }
-    }else{
-      //regression
-//       console.log(prediction[0]);
-      sr = prediction[0];
-      enqueue(sr);
-      $("#console").append(`<span class="display-4">${Math.round(prediction[0]*100)/100}</span>`);
-      if (average() >= fireCount){//warnThre) {
-        prevFire++;
-        onfire();
-      }else{
-        prevFire = 0;
-//         $("#warning").empty();
-      }
-    }
-//     showGauge();
-};
-
-// showGauge = function(){
-//   $("#warning").empty();
-//   str = "<h1>";
-//   for(var i=0;i<prevFire;i++){
-//     str = str + "💀"
-//   }
-//   str = str + "</h1>"
-//   $("#warning").append(str);
-// }
-
-onfire = function(){
-    if (alerting == true) {
-      console.log("stil alerting");
-      return;
-    }
-    alerting = true;
-//   console.log(prevFire);
-//   if (prevFire >= fireCount){
-    $("#all").css('background-color','red');
-    //    console.log("cross talk!!");
-//     $("#warning").append(`<h1>💀</h1>`);
-    if (wfurl != ''){
-      $.get(wfurl);
-//       console.log("webhook");
-    }
-
-    let mute = $("#mute").prop("checked");
-    if (mute == false){
-      if (sound){
-        sound.play();
-      }
-    }
-
-    setTimeout(function(){
-      $("#all").css('background-color','white');
-      alerting = false;
-    },1000);
-//   }
-}
-
-
-var buf;
-var buf2;
-var counter = 0;
-// var stck;// = tf.variable(tf.tensor([0]));//tf.zeros([512], tf.float32); //
-var get_fft = function(dat){
-//   console.log(dat);
-  const fft = tf.tidy(() => {
-      let offset = tf.scalar(divOffset);
-      let fft = tf.signal.stft(tf.tensor1d(dat),fft_frames,bufferSize).abs().div(offset).flatten().slice(0,fftSize);
-      //    console.log(fft.shape);
-      return fft.dataSync();
-  });
-    if (trans == false){
-      for (var i=0;i<fftSize;i++) buf.set(fft[i],counter,i);
-    }else{
-      for (var i=0;i<fftSize;i++) buf.set(fft[i],i,counter);
-    }
-//   if (counter == 0) stck = fft;
-//   else stck = tf.concat([stck,fft]);
-//   console.log(stck.shape);
-  counter++;
-  if (counter == predictCount) {
-//   if (counter % 10 == 0) {
-//     setBuf2(counter);
-//     counter = 0;
-    const mat = buf.toTensor().expandDims().expandDims(-1);
-//     let mat = stck.reshape([predictCount,fftSize]).expandDims().expandDims(-1);
-//      console.log(mat.shape)
-    predict(mat);
-//     stck = null;
-    mat.dispose();
+    lines.push(url.split('/').slice(-2).join('/') + ' 判定の回数=' + n + ' 0人=' + cnt[0] + ' 1人=' + cnt[1] + ' 2人以上=' + cnt[2] + ' 平均' + (ms / n).toFixed(0) + 'ms');
+    $('log').textContent = lines.join('\n');
   }
-  if (counter == predictCount) counter = 0;
-}
-
-// setBuf2 = function(counter){
-//   for (var j=0;j<counter;j++){
-//     if (trans == false){
-//       for (var i=0;i<fftSize;i++) buf2.set(buf.get(predictCount-counter + j,i),j,i);
-//     }else{
-//       for (var i=0;i<fftSize;i++) buf2.set(buf.get(i,predictCount-counter + j),i,j);
-//     }
-//   }
-//   for (var j=counter;j<predictCount;j++){
-//     if (trans == false){
-//       for (var i=0;i<fftSize;i++) buf2.set(buf.get(j - counter ,i),j,i);
-//     }else{
-//       for (var i=0;i<fftSize;i++) buf2.set(buf.get(i,j - counter),i,j);
-//     }
-//   }
-// }
-
-
-// 変数定義
-var localMediaStream = null;
-var localScriptProcessor = null;
-var audioContext;// = new AudioContext();
-var audioData = []; // 録音データ
-var recordingFlg = false;
-
-var classify = true; //otherwise regression
-var bufferSize = 1024;
-var fft_frames = bufferSize;
-var fftSize = bufferSize/2;
-var predictCount = 20;
-var divOffset = 100;
-var regFactor = 1.0;
-var warnThre = 2.0;
-var trans = false;
-var prevFire = 0;
-var fireCount = 1.8;
-var sr = 0;
-var wfurl = "";
-var alerting = false;
-
-// キャンバス
-var canvas = document.getElementById('canvas');
-var canvasContext = canvas.getContext('2d');
-
-// 音声解析
-var audioAnalyser = null;
-
-
-// var min=100000;
-// var max= -100000;
-// 録音バッファ作成（録音中自動で繰り返し呼び出される）
-var onAudioProcess = function(e) {
-    if (!recordingFlg) return;
-
-    // 音声のバッファを作成
-    var input = e.inputBuffer.getChannelData(0);
-//     console.log("samplerate : " + e.inputBuffer.sampleRate + " ,length : " + e.inputBuffer.length + " ,duration : " + e.inputBuffer.duration);
-    var bufferData = new Float32Array(bufferSize);
-//     let flag = false;
-    for (var i = 0; i < bufferSize; i++) {
-        bufferData[i] = input[i];
-//         if (input[i]<min) {
-//           min = input[i];
-//           flag = true;
-//         }
-//         if (input[i]>max) {
-//           max = input[i];
-//           flag = true;
-//         }
-    }
-//     if(flag === true){
-//       console.log("min: " + min + ",max: " + max);
-//     }
-
-    if (recmode == false && modelLoaded == true){
-      get_fft(bufferData);
-    }else{
-      audioData.push(bufferData);
-    }
-
-    waCounter++;
-    if(waCounter % waCountFrq == 0){
-      // 波形を解析
-      analyseVoice();
-      waCounter=0;
-    }
-};
-var waCounter = 0;
-var waCountFrq = 3;
-
-// 解析用処理
-var analyseVoice = function() {
-    var fsDivN = audioContext.sampleRate/2 / audioAnalyser.fftSize;
-    var spectrums = new Uint8Array(audioAnalyser.frequencyBinCount);
-    audioAnalyser.getByteFrequencyData(spectrums);
-    canvasContext.clearRect(0, 0, canvas.width, canvas.height);
-
-    canvasContext.beginPath();
-
-    for (var i = 0, len = spectrums.length; i < len; i++) {
-        //canvasにおさまるように線を描画
-        var x = (i / len) * canvas.width;
-        var y = (1 - (spectrums[i] / 255)) * canvas.height;
-        if (i === 0) {
-            canvasContext.moveTo(x, y);
-        } else {
-            canvasContext.lineTo(x, y);
-        }
-//         var f = Math.floor(i * fsDivN);  // index -> frequency;
-//         // 500 Hz単位にy軸の線とラベル出力
-//         if ((f % 500) === 0) {
-//             var text = (f < 1000) ? (f + ' Hz') : ((f / 1000) + ' kHz');
-//             // Draw grid (X)
-//             canvasContext.fillRect(x, 0, 1, canvas.height);
-//             // Draw text (X)
-//             canvasContext.fillText(text, x, canvas.height);
-//         }
-    }
-
-    canvasContext.stroke();
-
-//     // x軸の線とラベル出力
-//     var textYs = ['1.00', '0.50', '0.00'];
-//     for (var i = 0, len = textYs.length; i < len; i++) {
-//         var text = textYs[i];
-//         var gy   = (1 - parseFloat(text)) * canvas.height;
-//         // Draw grid (Y)
-//         canvasContext.fillRect(0, gy, canvas.width, 1);
-//         // Draw text (Y)
-//         canvasContext.fillText(text, 0, gy);
-//     }
-}
-
-var qCount = 4;
-var que = [0,0,0,0];
-enqueue = function(n){
-  que.push(n);
-  if (que.length > qCount){
-    que.shift();
-  }
-}
-average = function(){
-  if (que.length == 0) return 0.0;
-  let a = 0.0;
-  for(var i=0;i<que.length;i++){
-    a = a + que[i];
-  }
-  a = a / que.length;
-  return a;
-}
-
-//chart
-var chartColors = {
-	red: 'rgb(255, 99, 132)',
-	orange: 'rgb(255, 159, 64)',
-	yellow: 'rgb(255, 205, 86)',
-	green: 'rgb(75, 192, 192)',
-	blue: 'rgb(54, 162, 235)',
-	purple: 'rgb(153, 102, 255)',
-	grey: 'rgb(201, 203, 207)'
-};
-
-function onRefresh(chart) {
-  chart.config.data.datasets[0].data.push({
-			x: Date.now(),
-			y: sr
-  });
-  chart.config.data.datasets[1].data.push({
-			x: Date.now(),
-			y: average()
-  });
-  chart.config.data.datasets[2].data.push({
-			x: Date.now(),
-			y: fireCount
-  });
-}
-
-var color = Chart.helpers.color;
-var config = {
-	type: 'line',
-	data: {
-		datasets: [{
-			label: 'Now',
-			backgroundColor: color(chartColors.blue).alpha(0.5).rgbString(),
-			borderColor: chartColors.blue,
-			fill: false,
-			borderDash: [8, 4],
-			cubicInterpolationMode: 'monotone',
-			data: []
-		}, {
-			label: 'Ave.',
-			backgroundColor: color(chartColors.green).alpha(0.5).rgbString(),
-			borderColor: chartColors.green,
-			fill: false,
-			cubicInterpolationMode: 'monotone',
-			data: []
-		}, {
-			label: 'Limit',
-			backgroundColor: color(chartColors.red).alpha(0.5).rgbString(),
-			borderColor: chartColors.red,
-			fill: false,
-			lineTension: 0,
-			borderDash: [8, 4],
-			data: []
-		}]
-    },
-	options: {
-// 		title: {
-// 			display: true,
-// 			text: 'Speech rate'
-// 		},
-		scales: {
-			xAxes: [{
-				type: 'realtime',
-				realtime: {
-					duration: 20000,
-					refresh: 500,
-					delay: 500,
-					onRefresh: onRefresh
-				}
-			}],
-			yAxes: [{
-				scaleLabel: {
-					display: true,
-					labelString: '#Speakers'
-				}
-			}]
-		},
-		tooltips: {
-			mode: 'nearest',
-			intersect: false
-		},
-		hover: {
-			mode: 'nearest',
-			intersect: false
-		}
-	}
-};
-
-window.onload = function() {
-  var cookie = $.cookie('webhookurl');
-  if(cookie){
-    console.log(cookie);
-    $('#webhookurl').val(cookie);
-  }else{
-//     console.log("no cookie");
-  }
-
-}
-$("#webhookbutton").click(function(){
-  wfurl = $('#webhookurl').val()
-  console.log(wfurl);
-  if (wfurl != ''){
-    $.cookie('webhookurl',wfurl);
-  }else{
-    console.log("no url");
-  }
-  $('#webhookurl').prop('disabled', true);
-  $('#webhookbutton').prop('disabled', true);
-});
-
-
-</script>
-  </body>
-</html>
+  $('log').textContent = lines.join('\n') + '\nTEST DONE';
+})();
+</script></body></html>
