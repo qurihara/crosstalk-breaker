@@ -70,7 +70,7 @@
   <div id="status">マイクの音声をこの端末の中だけで判定します</div>
 
   <section class="card">
-    <h2><span>クロストークの確率</span><span class="legend"><span><i id="lg1"></i>クロストーク</span><span><i id="lg2"></i>発話</span></span></h2>
+    <h2><span>クロストークの確率</span><span id="ratio" style="font-variant-numeric:tabular-nums"></span><span class="legend"><span><i id="lg1"></i>クロストーク</span><span><i id="lg2"></i>発話</span></span></h2>
     <canvas id="chart"></canvas>
   </section>
 
@@ -81,9 +81,13 @@
 
   <details>
     <summary>設定</summary>
-    <div class="row"><label for="th">警告のしきい値</label><output id="thv"></output></div>
+    <div class="row"><label for="th">クロストークと判定する確率</label><output id="thv"></output></div>
     <input id="th" type="range" min="0.05" max="0.95" step="0.01" value="0.50">
-    <div class="row"><label for="beep">警告のときに音を鳴らす</label><label class="switch"><input id="beep" type="checkbox"><span></span></label></div>
+    <div class="row"><label for="span">判定をまとめる時間</label><output id="spanv"></output></div>
+    <input id="span" type="range" min="0.5" max="5" step="0.5" value="2">
+    <div class="row"><label for="need">警告に必要なクロストークの判定の割合</label><output id="needv"></output></div>
+    <input id="need" type="range" min="0.25" max="1" step="0.05" value="0.75">
+    <div class="row"><label for="beep">警告の音を鳴らす（少しずつ大きくなる）</label><label class="switch"><input id="beep" type="checkbox"><span></span></label></div>
     <div class="row"><label for="hook">警告のときに通知する URL</label></div>
     <input id="hook" type="text" placeholder="空欄なら通知しません" inputmode="url">
   </details>
@@ -92,7 +96,7 @@
 </main>
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
 <script>
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const SR = 16000, WIN_SEC = 5, HOP_SEC = 0.5, TAIL_SEC = 0.5, HOLD_MS = 1000, RING = 628.3;
 const $ = id => document.getElementById(id);
 $('ver').textContent = 'ver.' + VERSION;
@@ -120,7 +124,14 @@ async function judge(wave) {
 function countOf(r) { return r.overlap >= +th.value ? 2 : (r.speech >= 0.5 ? 1 : 0); }
 
 // 画面の表示
-const hist = []; let alertUntil = 0, audioCtx = null, lastT = 0;
+const hist = []; let alertUntil = 0, audioCtx = null, lastT = 0, alerting = false, alertStart = 0, alertCount = 0;
+const RAMP_MS = 6000, ALARM_MAX = 0.6;          // 警告の音が最大になるまでの時間と、最大の音量
+let alarm = null;
+// 警告の条件: 直近 span 秒の判定のうち、クロストークと判定された割合が need 以上
+function windowRatio() {
+  const n = Math.max(1, Math.round(+$('span').value / HOP_SEC)), last = hist.slice(-n);
+  return last.filter(h => h.n === 2).length / n;
+}
 function colors() {
   const dark = matchMedia('(prefers-color-scheme: dark)').matches && !document.body.classList.contains('alert');
   return { ink: dark ? '#f2f3f5' : '#14161a', soft: dark ? '#4b5160' : '#c3c9d4', fill: dark ? 'rgba(242,243,245,.22)' : 'rgba(20,22,26,.14)' };
@@ -131,16 +142,34 @@ function show(r, tMs) {
   $('ring').style.strokeDashoffset = RING * (1 - Math.max(0, Math.min(1, r.overlap)));
   $('gauge').classList.toggle('over', n === 2);
   hist.push({ t: tMs, ...r, n }); while (hist.length && hist[0].t < tMs - 20000) hist.shift();
+  const ratio = windowRatio(), now = ratio >= +$('need').value;
+  $('ratio').textContent = '直近の割合 ' + Math.round(ratio * 100) + '%';
+  if (now && !alerting) { alertStart = tMs; alertCount++; fire(); }
+  alerting = now; if (now) alertUntil = tMs + HOLD_MS;
+  document.body.classList.toggle('alert', tMs < alertUntil);
+  alarmUpdate(tMs);
   draw(tMs);
-  if (n === 2 && tMs >= alertUntil) { alertUntil = tMs + HOLD_MS; fire(); }
 }
+// 警告の音: 警告が続くあいだ、音量を少しずつ上げる。警告が終わると消す。
+function alarmUpdate(tMs) {
+  if (!audioCtx || !$('beep').checked) { alarmStop(); return; }
+  if (alerting) {
+    if (!alarm) {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain(), lfo = audioCtx.createOscillator(), lg = audioCtx.createGain(), trem = audioCtx.createGain();
+      o.type = 'sine'; o.frequency.value = 740; lfo.frequency.value = 2.5; lg.gain.value = 0.5; trem.gain.value = 0.5; g.gain.value = 0;
+      lfo.connect(lg).connect(trem.gain); o.connect(trem).connect(g).connect(audioCtx.destination); o.start(); lfo.start(); alarm = { o, lfo, g };
+    }
+    const level = Math.max(0.04, Math.min(1, (tMs - alertStart) / RAMP_MS)) * ALARM_MAX;
+    alarm.g.gain.setTargetAtTime(level, audioCtx.currentTime, 0.15);
+  } else if (tMs >= alertUntil) alarmStop();
+}
+function alarmStop() {
+  if (!alarm) return; const a = alarm; alarm = null;
+  try { a.g.gain.setTargetAtTime(0, audioCtx.currentTime, 0.1); a.o.stop(audioCtx.currentTime + 0.6); a.lfo.stop(audioCtx.currentTime + 0.6); } catch (e) {}
+}
+// 警告が始まったときに1回だけ呼ばれる。
 function fire() {
-  document.body.classList.add('alert'); draw(lastT); setTimeout(() => { document.body.classList.remove('alert'); draw(lastT); }, HOLD_MS);
   if (navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate(80);
-  if ($('beep').checked && audioCtx) {
-    const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.value = 880; g.gain.value = 0.2;
-    o.connect(g).connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + 0.2);
-  }
   const u = $('hook').value.trim(); if (u) fetch(u, { mode: 'no-cors' }).catch(() => {});
 }
 function draw(now) {
@@ -159,7 +188,14 @@ function draw(now) {
   const grad = g.createLinearGradient(0, 0, 0, H); grad.addColorStop(0, col.fill); grad.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = grad; g.fill();
   g.strokeStyle = col.ink; g.lineWidth = 2.5; line('overlap'); g.stroke();
 }
-const showTh = () => { $('thv').textContent = (+th.value).toFixed(2); draw(lastT); }; th.oninput = showTh; showTh();
+const SAVE = ['th', 'span', 'need', 'hook'];
+try { const o = JSON.parse(localStorage.getItem('ctb2') || '{}'); SAVE.forEach(k => { if (o[k] != null) $(k).value = o[k]; }); if (o.beep) $('beep').checked = true; } catch (e) {}
+const showTh = () => {
+  $('thv').textContent = (+th.value).toFixed(2); $('spanv').textContent = (+$('span').value).toFixed(1) + ' 秒'; $('needv').textContent = Math.round(+$('need').value * 100) + '%';
+  try { const o = { beep: $('beep').checked }; SAVE.forEach(k => o[k] = $(k).value); localStorage.setItem('ctb2', JSON.stringify(o)); } catch (e) {}
+  draw(lastT);
+};
+['th', 'span', 'need', 'hook', 'beep'].forEach(k => $(k).addEventListener('input', showTh)); showTh();
 addEventListener('resize', () => draw(lastT));
 
 // マイクからの入力
@@ -192,6 +228,7 @@ $('start').onclick = async () => {
 };
 $('stop').onclick = () => {
   clearInterval(timer); if (stream) stream.getTracks().forEach(t => t.stop()); if (audioCtx) audioCtx.close();
+  alarmStop(); alerting = false; alertUntil = 0; document.body.classList.remove('alert'); hist.length = 0; $('ratio').textContent = '';
   audioCtx = null; filled = 0; ring.fill(0); running(false); $('status').textContent = '停止しました';
   $('count').textContent = '–'; $('ring').style.strokeDashoffset = RING; $('gauge').classList.remove('over');
 };
@@ -199,18 +236,18 @@ $('stop').onclick = () => {
 // 検証用: ?test=音声ファイルのURL を付けると、そのファイルをマイクの代わりに入力し、判定の内訳を表示する。
 (async () => {
   const q = new URLSearchParams(location.search).get('test'); if (!q) return;
-  if (new URLSearchParams(location.search).get('th')) { th.value = new URLSearchParams(location.search).get('th'); showTh(); }
+  for (const k of ['th', 'span', 'need']) { const v = new URLSearchParams(location.search).get(k); if (v) $(k).value = v; } showTh();
   await loadModel(); const lines = [];
   for (const url of q.split(',')) {
     const buf = await (await fetch(url)).arrayBuffer();
     const dec = await new OfflineAudioContext(1, 1, SR).decodeAudioData(buf);
     const off = new OfflineAudioContext(1, Math.ceil(dec.duration * SR), SR); const s = off.createBufferSource(); s.buffer = dec; s.connect(off.destination); s.start();
-    const a = (await off.startRendering()).getChannelData(0); const cnt = [0, 0, 0]; let ms = 0, n = 0; hist.length = 0; alertUntil = 0;
+    const a = (await off.startRendering()).getChannelData(0); const cnt = [0, 0, 0]; let ms = 0, n = 0; hist.length = 0; alertUntil = 0; alerting = false; const ac0 = alertCount;
     for (let end = SR * WIN_SEC; end <= a.length; end += SR * HOP_SEC) {
       const t0 = performance.now(); const r = await judge(a.slice(end - SR * WIN_SEC, end)); ms += performance.now() - t0; n++;
       cnt[countOf(r)]++; show(r, end / SR * 1000);
     }
-    lines.push(url.split('/').slice(-2).join('/') + ' 判定の回数=' + n + ' 0人=' + cnt[0] + ' 1人=' + cnt[1] + ' 2人以上=' + cnt[2] + ' 平均' + (ms / n).toFixed(0) + 'ms');
+    lines.push(url.split('/').slice(-2).join('/') + ' 判定の回数=' + n + ' 0人=' + cnt[0] + ' 1人=' + cnt[1] + ' 2人以上=' + cnt[2] + ' 警告=' + (alertCount - ac0) + '回 平均' + (ms / n).toFixed(0) + 'ms');
     $('log').textContent = lines.join('\n');
   }
   $('log').textContent = lines.join('\n') + '\nTEST DONE';
